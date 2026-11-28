@@ -155,9 +155,17 @@ function sync() {
   }
 
   const fetched = {};
+  const t0 = Date.now();
   TABLES.forEach(function (t) {
+    // Google stopper et script efter 6 minutter; de vigtige tabeller hentes først, resten springes over, hvis tiden er knap.
+    if (t !== REQUIRED && Date.now() - t0 > 240000) {
+      fetched[t] = { ok: false, error: 'sprunget over (tidsgrænse); hentes ved næste kørsel' };
+      entry.tables[t] = { error: fetched[t].error }; console.log(t + ': sprunget over pga. tid'); return;
+    }
     try {
+      const ts = Date.now();
       const r = fetchTable_(t, user, pass);
+      console.log(t + ': ' + (r.ok ? r.rows + ' rækker' : 'fejl: ' + r.error) + ' (' + Math.round((Date.now() - ts) / 1000) + ' s)');
       fetched[t] = r;
       entry.tables[t] = r.ok ? { rows: r.rows, cols: r.cols } : { error: r.error };
     } catch (err) {
