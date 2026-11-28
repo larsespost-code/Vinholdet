@@ -689,7 +689,7 @@ P.udvMain = function () {
       const on = sel.indexOf(o[0]) >= 0;
       return '<button type="button" class="fbtn' + (on ? ' loc' : '') + '" data-act="pr-tog" data-dim="cls" data-k="' + e(o[0]) + '" aria-pressed="' + on + '"><span class="sw" style="background:' + o[2] + '"></span>' + e(o[1]) + '</button>';
     }).join('') + '</div>';
-    h += '<div class="section">' + panel('Gennemsnitspris pr. købt flaske', tog + (ser.length ? U.lines(pys.map(String), ser, { fmt: function (v) { return K.n0(v) + unit; }, label: 'Gennemsnitspris pr. år' }) : '<div class="empty">Vælg mindst én linje.</div>'),
+    h += '<div class="section">' + panel('Gennemsnitspris pr. købt flaske', tog + (ser.length ? U.lines(pys.map(String), ser, { fmt: function (v) { return K.n0(v) + unit; }, label: 'Gennemsnitspris pr. år', minW: 1100 }) : '<div class="empty">Vælg mindst én linje.</div>'),
       { def: 'Vægtet med antal flasker; kun køb med registreret pris' + (db.hasPurchases ? ', uden »Restaurant«' : ' (kun nuværende flasker)') + '. Tryk på knapperne for at vise eller skjule linjer: »Alle« er alle køb samlet, de øvrige er vintyper.' }) + '</div>';
   }
   if (pv === 'hold') {

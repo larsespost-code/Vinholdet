@@ -164,7 +164,7 @@ U.vintages = function (items, opts) {
  */
 U.lines = function (xs, series, opts) {
   opts = opts || {};
-  const W = U.narrow() ? Math.max(280, window.innerWidth - 70) : Math.max(560, xs.length * 46 + 120), H = opts.h || 260, L = 44, R = U.narrow() ? 78 : 120, T = 12, B = 28;
+  const W = U.narrow() ? Math.max(280, window.innerWidth - 70) : Math.max(opts.minW || 560, xs.length * 46 + 120), H = opts.h || 260, L = 44, R = U.narrow() ? 78 : 120, T = 12, B = 28;
   const all = [].concat.apply([], series.map(function (s) { return s.ys.filter(function (v) { return v !== null && v !== undefined; }); }));
   const max = opts.max || niceMax(Math.max.apply(null, all.concat([opts.pct ? 0.05 : 1])));
   const X = function (i) { return L + (xs.length === 1 ? (W - L - R) / 2 : i * (W - L - R) / (xs.length - 1)); };
