@@ -1301,6 +1301,7 @@ function subscribeRounds(){
     if(canonical(next.map(r=>roundContent(r))) === canonical(HISTORY.map(r=>roundContent(r)))) return;
     HISTORY = next;
     if(VIEW !== 'game' || !ACTIVE) render(); // history isn't shown on a wine's own screens
+    else refreshWineTags(); // …but the wine's number is counted from it
   }, ()=>{});
 }
 
@@ -2277,7 +2278,11 @@ function renderPhaseTrack(active){
   return `<div class="phase-track">${phases.map(p=>`<div class="phase-dot ${p===active?'on':''}"></div>`).join('')}</div>`;
 }
 function gen(n){ n=String(n||''); return /[sxzSXZ]$/.test(n) ? n+'’' : n+'s'; }
-function wineTag(){ return `${esc(gen(ACTIVE.ownerName))} ${Number(ACTIVE.ownerIndex) || ownerIndexFor(ACTIVE.ownerName)}. vin`; }
+function wineTagText(){ return `${gen(ACTIVE.ownerName)} ${Number(ACTIVE.ownerIndex) || ownerIndexFor(ACTIVE.ownerName)}. vin`; }
+// Wrapped so the number can be corrected in place: right after a reload the history may not
+// be in yet, and a wine's own screens are not redrawn when it arrives (that would disturb typing).
+function wineTag(){ return `<span data-winetag>${esc(wineTagText())}</span>`; }
+function refreshWineTags(){ if(!ACTIVE) return; const t = wineTagText(); document.querySelectorAll('[data-winetag]').forEach(el=>{ if(el.textContent !== t) el.textContent = t; }); }
 
 function renderWaiting(kind){
   const msg = kind==='entry' ? `${esc(ACTIVE.ownerName)} indtaster vinen i hemmelighed` : `${esc(namesList(guessersOf(ACTIVE))||'Holdet')} gætter blindt lige nu`;
