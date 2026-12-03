@@ -473,6 +473,20 @@ body.psheet-open{overflow:hidden}
 .rate-fine{display:flex;gap:10px;justify-content:center;margin-top:10px}
 .rate-fine .btn{min-width:64px}
 .rate-others{margin-top:12px;font-size:.95rem;color:var(--text-dim)}
+.info-i{display:inline-flex;align-items:center;justify-content:center;width:20px;height:20px;margin-left:6px;padding:0;border-radius:50%;border:1.5px solid var(--text-faint);background:transparent;color:var(--text-dim);font:italic 700 12px/1 Georgia,'Times New Roman',serif;cursor:pointer;vertical-align:2px;-webkit-tap-highlight-color:transparent}
+.info-i[aria-expanded="true"]{background:var(--text);border-color:var(--text);color:var(--bg)}
+.cat-info{font-size:.9rem;line-height:1.5;color:var(--text-dim);background:var(--bg-2);border-radius:10px;padding:10px 13px;margin:0 0 10px}
+.cat-info p{margin:0 0 7px}
+.cat-info p:last-child{margin-bottom:0}
+.cat-info a{color:var(--text);text-decoration:underline}
+.gc-card{padding:6px 18px}
+.gc-row{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,1.3fr) auto;gap:10px;align-items:baseline;padding:11px 0;border-bottom:1px solid var(--border)}
+.gc-row:last-child{border-bottom:0}
+.gc-k{font-size:.9rem;color:var(--text-dim)}
+.gc-v{font-weight:700;color:var(--text);overflow-wrap:anywhere}
+.gc-p{font-size:.8rem;color:var(--text-faint)}
+.gc-empty .gc-v{font-weight:400;font-style:italic;color:var(--text-faint)}
+.gc-note{margin:-4px 0 4px}
 .dial{position:relative;width:100%;max-width:360px;margin:-26px auto 0;touch-action:pan-y;user-select:none;-webkit-user-select:none;-webkit-tap-highlight-color:transparent;outline:none}
 .dial svg{display:block;width:100%;height:auto;overflow:visible}
 .dial-track{fill:none;stroke:var(--bg-2);stroke-width:14;stroke-linecap:round}
@@ -2293,7 +2307,7 @@ function renderEntry(){
   const REQ = ['land','region','drue1'];
   const truthFields = CATEGORIES.map(c=>`
     <div class="field">
-      <div class="field-label"><span class="txt">${c.label}${REQ.includes(c.id) ? ' <span class="req" title="Skal udfyldes">•</span>' : ''}</span><span class="pts">${c.points}p</span></div>
+      <div class="field-label"><span class="txt">${c.label}${REQ.includes(c.id) ? ' <span class="req" title="Skal udfyldes">•</span>' : ''}${infoBtn(c.id)}</span><span class="pts">${c.points}p</span></div>${infoBox(c.id)}
       ${pickerHtml('truth', c.id)}
     </div>`).join('');
 
@@ -2316,7 +2330,7 @@ function renderEntry(){
       </div>
       ${truthFields}
       <div class="field">
-        <div class="field-label"><span class="txt">Årgang</span><span class="pts">2p</span></div>
+        <div class="field-label"><span class="txt">Årgang${infoBtn('aargang')}</span><span class="pts">2p</span></div>${infoBox('aargang')}
         ${aargangSelectHtml(ACTIVE.truth.aargang,'truth')}
       </div>
     </div>
@@ -2375,12 +2389,59 @@ function renderGuessSent(){
     ${myBidsHtml(ACTIVE)}
   </div>`;
 }
+
+/* ---- "i" by each category: the rules of the game, in the club's own words ---- */
+const RULES_PDF = 'https://eeb44de6-b385-4740-a0a5-77b2da8a3a0b.usrfiles.com/ugd/eeb44d_175757cf38e04f01be54f4d1d9d216f2.pdf';
+const PDF_LINK = `<a href="${RULES_PDF}" target="_blank" rel="noopener">Se den forklarende oversigt (PDF)</a>`;
+const CAT_INFO = {
+  land: `<p>Det land, vinen kommer fra.</p>`,
+  region: `<p>De store vingeografiske enheder i det pågældende land, fx Bourgogne, Bordeaux, Piemonte, Galicien, Niederösterreich, Californien, Mendoza, Victoria, Marlborough, Western Cape og Central Valley.</p><p>${PDF_LINK}</p>`,
+  appellation: `<p>Den eventuelle <b>officielle</b> appellation, som er <b>nævnt på etiketten</b>: fx AOC-distrikter (AOP) i Frankrig, DOCG/DOC (DOP) i Italien, DO'er i Chile, AVA'er i USA og GI'er i Australien.</p><p><b>Bemærk:</b> Er vinens appellation <b>også</b> dens region, gives der kun point for den under region.</p><p>${PDF_LINK}</p>`,
+  drue1: `<p>Den eneste druesort, eller den dominerende i et blend. Alle almindeligt kendte synonymer godkendes.</p>`,
+  drue2: `<p>Er vinen et blend, vælges den primære supplerende druesort her. Alle almindeligt kendte synonymer godkendes.</p>`,
+  type: `<p>En officiel, reguleret type- eller kvalitetsbetegnelse på etiketten, som mere præcist definerer vinen inden for appellationen.</p>
+    <p>Fx et Prädikat, en officiel sødmegrad (Brut, Amabile, Halbtrocken), en typebetegnelse (Sercial, Grenat, Oloroso) eller en officiel lagringsbetegnelse (Gran Reserva). Velafgrænsede og bredt anerkendte betegnelser som Ortswein, Grosses Gewächs og Federspiel hører også til her, ligesom Premier Cru/Grand Cru i franske appellationer, Superiore i Italien (når det ikke er en del af appellationen) og fx Guarda Superior for Cava.</p>
+    <p>Betegnelser, der først og fremmest bunder i geografi, som subzoner, marker eller "Classico", tæller <b>ikke</b>.</p>
+    <p>Står der flere betegnelser på etiketten, er de alle gyldige svar, men der gives højst 2 point.</p>`,
+  aargang: `<p>2 point for korrekt årgang, 1 point for ét år ved siden af.</p><p>Non-vintage (NV) kan også være et korrekt gæt. For vine med faste aldersangivelser (fx 5 års, Hors d'Âge eller Very Very Old) er det aldersangivelsen, der regnes som årgangen.</p>`,
+};
+function infoBtn(id){ const c = CATEGORIES.find(x=>x.id===id); const name = c ? c.label : 'Årgang';
+  return CAT_INFO[id] ? ` <button type="button" class="info-i" aria-expanded="false" aria-label="Hvad menes med ${esc(name)}?" onclick="toggleInfo(this)">i</button>` : ''; }
+function infoBox(id){ return CAT_INFO[id] ? `<div class="cat-info" hidden>${CAT_INFO[id]}</div>` : ''; }
+function toggleInfo(btn){ const box = btn.closest('.field') && btn.closest('.field').querySelector('.cat-info'); if(!box) return;
+  box.hidden = !box.hidden; btn.setAttribute('aria-expanded', String(!box.hidden)); }
+
+/* ---- before a guess is sent: one look at the whole guess, then confirm or go back ---- */
+let GUESS_CONFIRM = null; // round id while the summary is shown
+function askSendGuess(){ if(!ACTIVE) return; GUESS_CONFIRM = ACTIVE.id; render(); window.scrollTo(0,0); }
+function backToGuess(){ GUESS_CONFIRM = null; render(); window.scrollTo(0,0); }
+function confirmSendGuess(){ GUESS_CONFIRM = null; sendGuess(); }
+function renderGuessConfirm(){
+  const g = (typeof myGuessObj === 'function' ? myGuessObj() : ACTIVE.guess) || {};
+  const order = ['drue1','drue2','land','region','appellation','type'];
+  const rows = order.map(id=>{ const c = CATEGORIES.find(x=>x.id===id), v = String(g[id]||'').trim();
+    return `<div class="gc-row${v?'':' gc-empty'}"><span class="gc-k">${c.label}</span><span class="gc-v">${v ? esc(dispLabel(id, v)) : 'Ikke besvaret'}</span><span class="gc-p">${c.points}p</span></div>`; }).join('')
+    + (()=>{ const v = String(g.aargang||'').trim(); return `<div class="gc-row${v?'':' gc-empty'}"><span class="gc-k">Årgang</span><span class="gc-v">${v ? esc(v) : 'Ikke besvaret'}</span><span class="gc-p">2p</span></div>`; })();
+  const empty = order.filter(id=>!String(g[id]||'').trim()).length + (String(g.aargang||'').trim() ? 0 : 1);
+  return `
+  <div class="fade-in">
+    ${renderPhaseTrack('guessing')}
+    <div class="eyebrow">Dit bud · ${wineTag()}</div>
+    <h2>Er du klar?</h2>
+    <p class="sub">Tjek dit gæt, før det sendes. Bagefter kan det ikke ændres.</p>
+    <div class="card gc-card">${rows}</div>
+    ${empty ? `<p class="sub gc-note">${empty===1 ? 'Ét felt er ubesvaret' : empty+' felter er ubesvarede'} og giver 0 point.</p>` : ''}
+    <button class="btn btn-primary btn-block" onclick="confirmSendGuess()">Bekræft og send bud →</button>
+    <button class="btn btn-secondary btn-block" style="margin-top:10px" onclick="backToGuess()">← Ret dit gæt</button>
+  </div>`;
+}
 function renderGuessing(){
+  if(GUESS_CONFIRM && ACTIVE && GUESS_CONFIRM === ACTIVE.id) return renderGuessConfirm();
   // The guesser starts with the grape — what you taste first — then works out where it is from.
   const GUESS_ORDER = ['drue1','drue2','land','region','appellation','type'];
   const fields = GUESS_ORDER.map(id=>CATEGORIES.find(c=>c.id===id)).map(c=>`
     <div class="field">
-      <div class="field-label"><span class="txt">${c.label}</span><span class="pts">${c.points}p</span></div>
+      <div class="field-label"><span class="txt">${c.label}${infoBtn(c.id)}</span><span class="pts">${c.points}p</span></div>${infoBox(c.id)}
       ${pickerHtml('guess', c.id)}
     </div>`).join('');
 
@@ -2392,12 +2453,12 @@ function renderGuessing(){
     <div class="card">
       ${fields}
       <div class="field">
-        <div class="field-label"><span class="txt">Årgang</span><span class="pts">2p</span></div>
+        <div class="field-label"><span class="txt">Årgang${infoBtn('aargang')}</span><span class="pts">2p</span></div>${infoBox('aargang')}
         ${aargangSelectHtml(myGuessObj().aargang,'guess')}
       </div>
     </div>
     ${rulesToggleHtml()}
-    <button class="btn btn-primary btn-block" onclick="sendGuess()">Send bud →</button>
+    <button class="btn btn-primary btn-block" onclick="askSendGuess()">Send bud →</button>
   </div>`;
 }
 
