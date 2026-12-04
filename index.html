@@ -2264,6 +2264,9 @@ async function scanLabel(){
   if(err || !j.scan){
     showToast(SCAN_ERRORS[err] || ('Etiketscan virker ikke lige nu – prøv igen om lidt (' + String(err||'ukendt').slice(0,160) + ')'), 7000); render(); return;
   }
+  if(!['navn','land','region','appellation','drue1','aargang'].some(k=>String(j.scan[k]||'').trim())){
+    showToast('Der kunne ikke læses noget på etiketten. Prøv et skarpt billede tæt på forsiden, uden genskin.', 6000); render(); return;
+  }
   const filled = applyScan(j.scan);
   render();
   showToast(filled.length ? 'Udfyldt: ' + filled.join(', ') + ' – tjek felterne' : 'Etiketten gav ingen nye oplysninger – felterne du selv har udfyldt, ændres ikke');
