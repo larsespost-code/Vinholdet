@@ -704,7 +704,9 @@ async function loadTasting(){
     let db; try{ db = FS.initializeFirestore(app, { experimentalAutoDetectLongPolling:true }); }catch(e){ db = FS.getFirestore(app); }
     const snap = await FS.getDocs(FS.collection(db, 'v', c.key, 'rounds'));
     const map = {};
-    snap.forEach(d=>{ const t = d.data().tasting; if(t && typeof t==='object' && Object.keys(t).length) map[d.id] = t; });
+    snap.forEach(d=>{ const r = d.data(); FS_ROUNDS[d.id] = r; const t = r.tasting; if(t && typeof t==='object' && Object.keys(t).length) map[d.id] = t; });
+    FS_CONN = { db, FS, key:c.key };
+    if(applyFsRatings() && ALL.length) render();
     const changed = JSON.stringify(map) !== JSON.stringify(TASTE.map);
     TASTE.map = map; TASTE.err = '';
     try{ localStorage.setItem('vinholdet_tasting', JSON.stringify(map)); }catch(e){}
@@ -900,6 +902,65 @@ function tasteDetailHTML(w){
       <div class="tn-who">${pnameHTML(e.p)}</div>
       ${e.tags.length ? `<div class="tn-tags">${e.tags.map(t=>`<span>${esc(t)}</span>`).join('')}</div>` : ''}
       ${e.note ? `<div class="tn-note">${esc(e.note)}</div>` : ''}</div>`).join('')}</div>`;
+}
+
+
+/* ---- correcting your own rating afterwards (a slip of the finger, or the wine opened up on day 2) ----
+   The rating is changed in the app's database and in the sheet; the statistics read both. */
+const FS_ROUNDS = {}; let FS_CONN = null;
+const ID_KEY = 'vinholdet_identity';
+function rateStep(){ return RSCALE.max <= 5 ? 0.1 : 1; } // RSCALE is defined further down
+function meName(){ let n = null; try{ n = localStorage.getItem(ID_KEY); }catch(e){} return PLAYERS.find(p=>n && norm(p)===norm(n)) || null; }
+function setMeName(n){ try{ localStorage.setItem(ID_KEY, n); }catch(e){} }
+function applyFsRatings(){
+  let changed = false;
+  ALL.forEach(w=>{ const r = FS_ROUNDS[w.wid]; if(!r || !r.ratings) return;
+    Object.entries(r.ratings).forEach(([n, v])=>{ const pv = parseRating(v); const k = keyNorm(n);
+      if(pv != null && w.ratings[k] !== pv){ w.ratings[k] = pv; changed = true; } }); });
+  return changed;
+}
+function rateEditHTML(w){
+  if(!PROEVE && !FS_ROUNDS[w.wid]) return '';
+  const me = meName();
+  if(!me) return `<div class="re-box" id="re-box"><span>Ret din egen rating – hvem er du?</span><span class="re-who">${PLAYERS.map(p=>`<button type="button" class="re-btn" onclick="setMeName('${esc(p)}');openWine('${esc(w.id)}')">${esc(p)}</button>`).join('')}</span></div>`;
+  const v = ratingOf(w, me);
+  return `<div class="re-box" id="re-box"><span>Din rating: <b>${fmtR(v)}</b></span><button type="button" class="re-btn" onclick="openRateEdit('${esc(w.id)}')">${v==null ? 'Giv rating' : 'Ret'}</button></div>`;
+}
+function openRateEdit(id){
+  const w = ALL.find(x=>x.id===id), me = meName(), box = document.getElementById('re-box'); if(!w || !me || !box) return;
+  const cur = ratingOf(w, me) ?? (RSCALE.max <= 5 ? 4 : 75);
+  box.classList.add('open');
+  box.innerHTML = `<div class="re-edit"><div class="re-top"><span>Din rating som ${esc(me)}</span><b id="re-val">${fmtR(cur)}</b></div>
+    <input type="range" id="re-range" min="${RSCALE.min}" max="${RSCALE.max}" step="${rateStep()}" value="${cur}" oninput="document.getElementById('re-val').textContent=fmtR(+this.value)" aria-label="Ny rating">
+    <div class="re-ends"><span>${RSCALE.tick(RSCALE.min)}</span><span>${RSCALE.tick(RSCALE.max)}</span></div>
+    <div class="re-actions"><button type="button" class="re-btn" onclick="openWine('${esc(id)}')">Annuller</button><button type="button" class="re-btn primary" onclick="saveRateEdit('${esc(id)}')">Gem</button></div>
+    <div class="re-hint">Fx hvis vinen har udviklet sig på dag 2. Den nye rating erstatter den gamle overalt.</div></div>`;
+}
+async function saveRateEdit(id){
+  const w = ALL.find(x=>x.id===id), me = meName(), el = document.getElementById('re-range'); if(!w || !me || !el) return;
+  const v = rateStep() < 1 ? Math.round(+el.value * 10) / 10 : Math.round(+el.value);
+  const btn = document.querySelector('.re-btn.primary'); if(btn){ btn.disabled = true; btn.textContent = 'Gemmer …'; }
+  let sheetOk = true;
+  if(!PROEVE){
+    try{
+      const { db, FS, key } = FS_CONN;
+      await FS.updateDoc(FS.doc(db, 'v', key, 'rounds', w.wid), new FS.FieldPath('ratings', me), v);
+      const r = FS_ROUNDS[w.wid]; r.ratings = Object.assign({}, r.ratings, { [me]: v });
+      // the sheet: rewrite this wine's ratings in its existing row ("exported" = never add a new row)
+      const c = cfg(), data = Object.assign({}, r, { exported:true }); delete data.archivedAt;
+      try{
+        const res = await fetch(c.url, { method:'POST', redirect:'follow', headers:{ 'Content-Type':'text/plain;charset=utf-8' },
+          body: JSON.stringify({ k:c.key, op:'set', path:'rounds/'+w.wid, data }) });
+        const j = await res.json(); sheetOk = !!j.ok;
+      }catch(e){ sheetOk = false; }
+    }catch(e){
+      if(btn){ btn.disabled = false; btn.textContent = 'Gem'; }
+      setPill('Kunne ikke gemme – tjek forbindelsen og prøv igen', 'err'); setTimeout(()=>setPill(''), 4000); return;
+    }
+  }
+  ALL.filter(x=>x.wid===w.wid).forEach(x=>{ x.ratings[keyNorm(me)] = v; });
+  render(); openWine(id);
+  setPill(sheetOk ? 'Rating rettet' : 'Rettet i appen – regnearket opdateres ikke lige nu', sheetOk ? 'ok' : 'err'); setTimeout(()=>setPill(''), 2600);
 }
 
 /* ============================================================ tooltip */
@@ -1779,6 +1840,7 @@ function openWine(id, from){
     <div style="color:var(--text-dim)">Gættet af ${pnameHTML(w.guesser)}${(()=>{ const sib = ALL.filter(x=>x.wid===w.wid && x.id!==w.id); return sib.length ? ` · også gættet af ${sib.map(x=>`<span class="linkish" data-wine="${esc(x.id)}">${esc(x.guesser)} ${x.score} p</span>`).join(', ')}` : ''; })()}</div>
     ${(w.vtype||ratingAvg(w)!=null)?`<div class="wmeta-row">${typeChip(w)}${ratingTxt(w)}</div>`:''}
     ${ratingBars(w)}
+    ${rateEditHTML(w)}
     <div class="score-big">${w.score}<small> / 24</small></div>
     <div class="bar-mini" style="max-width:none;height:8px"><i style="width:${w.score/MAX*100}%;background:linear-gradient(90deg,var(--accent),var(--accent-2))"></i></div>
     <div class="cmp"><div class="hd">Kategori</div><div class="hd">Facit</div><div class="hd">Gæt</div><div class="hd" style="text-align:right">Point</div>
@@ -2317,6 +2379,20 @@ if(window.ResizeObserver)new ResizeObserver(f).observe(document.body);f()})();
 .tn-tags{display:flex;flex-wrap:wrap;gap:5px;margin-top:7px}
 .tn-tags span{font-size:.85rem;padding:3px 9px;border-radius:999px;border:1px solid var(--border-strong,rgba(30,45,50,.45));color:var(--text)}
 .tn-note{margin-top:7px;color:var(--text-dim);line-height:1.45;white-space:pre-wrap}
+
+.re-box{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin:12px 0 4px;padding:10px 14px;border:1px solid var(--border,rgba(30,45,50,.16));border-radius:12px;font-size:.95rem;color:var(--text-dim)}
+.re-box b{color:var(--text)}
+.re-box.open{display:block}
+.re-who{display:flex;gap:6px}
+.re-btn{font:600 .9rem var(--fb);padding:7px 14px;border-radius:999px;border:1.5px solid var(--text);background:transparent;color:var(--text);cursor:pointer}
+.re-btn.primary{background:var(--text);color:var(--bg)}
+.re-btn:disabled{opacity:.6}
+.re-top{display:flex;justify-content:space-between;align-items:baseline}
+.re-top b{font:800 2rem var(--fd,inherit);font-variant-numeric:tabular-nums}
+#re-range{width:100%;margin:10px 0 2px;accent-color:var(--text)}
+.re-ends{display:flex;justify-content:space-between;font-size:.8rem;color:var(--text-faint)}
+.re-actions{display:flex;justify-content:flex-end;gap:8px;margin-top:10px}
+.re-hint{font-size:.8rem;color:var(--text-faint);margin-top:8px}
 </style>
 </body>
 </html>
