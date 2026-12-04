@@ -2242,8 +2242,9 @@ const SCAN_ERRORS = {
   refusal: 'Etiketten kunne ikke læses. Udfyld felterne selv.',
   bad_answer: 'Etiketten kunne ikke læses. Prøv et skarpere billede, eller udfyld felterne selv.',
 };
+const SCAN_ENABLED = false; // etiketscan er endnu ikke sat op i Vinholdets regneark
 function scanButtonHtml(){
-  if(!ACTIVE || !LABELS.get(ACTIVE.id)) return '';
+  if(!SCAN_ENABLED || !ACTIVE || !LABELS.get(ACTIVE.id)) return '';
   return `<button type="button" class="scan-btn" id="scan-btn" onclick="scanLabel()" ${SCAN_BUSY?'disabled':''}>${SCAN_BUSY ? 'Læser etiketten …' : '✨ Læs etiketten og udfyld felterne'}</button>`;
 }
 async function scanLabel(){
