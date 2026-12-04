@@ -3834,7 +3834,20 @@ window.addEventListener('pagehide', ()=>{ if(hasPendingChanges()) flushPendingCh
 
 let LAST_SCREEN_KEY = null;
 let RESULT_SCROLLED = null; // round whose result screen has been scrolled to the top on this phone
+// A redraw while someone is typing would replace the field under their fingers: it loses focus,
+// the keyboard closes and the next letters vanish. So a redraw waits until they leave the field.
+let RENDER_DEFERRED = false;
+function typingInContent(){
+  const a = document.activeElement;
+  return !!a && (a.tagName === 'TEXTAREA' || (a.tagName === 'INPUT' && !/^(button|submit|checkbox|radio|range|file|color)$/i.test(a.type || '')))
+    && document.getElementById('content').contains(a);
+}
+document.getElementById('content').addEventListener('focusout', ()=>setTimeout(()=>{
+  if(RENDER_DEFERRED && !typingInContent()){ RENDER_DEFERRED = false; render(); }
+}, 0));
 function render(){
+  if(typingInContent()){ RENDER_DEFERRED = true; return; }
+  RENDER_DEFERRED = false;
   document.getElementById('btn-settings').classList.toggle('active', VIEW==='settings');
   const c = document.getElementById('content');
   // Identity must be picked before ANYTHING else is shown, on every view —
