@@ -1035,6 +1035,56 @@ async function saveRateEdit(id){
   setPill(sheetOk ? 'Rating rettet' : 'Rettet i appen – regnearket opdateres ikke lige nu', sheetOk ? 'ok' : 'err'); setTimeout(()=>setPill(''), 2600);
 }
 
+
+/* ---- the wine's label photo: shown at the top of the wine's card; it can be added afterwards ---- */
+const LABEL_CACHE = new Map(); // wid → data URL or null
+async function dashShrinkPhoto(file, maxSide = 1000, quality = 0.72){
+  const url = URL.createObjectURL(file);
+  try{
+    const img = await new Promise((ok, bad)=>{ const i = new Image(); i.onload = ()=>ok(i); i.onerror = bad; i.src = url; });
+    const k = Math.min(1, maxSide / Math.max(img.naturalWidth, img.naturalHeight));
+    const c = document.createElement('canvas'); c.width = Math.round(img.naturalWidth * k); c.height = Math.round(img.naturalHeight * k);
+    c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+    return c.toDataURL('image/jpeg', quality);
+  } finally { URL.revokeObjectURL(url); }
+}
+function labelSlotHTML(w){
+  if(!PROEVE && !FS_CONN) return '';
+  setTimeout(fillWineLabel, 0); // filled in once the card is on screen
+  return `<div class="wl" id="wine-label" data-wid="${esc(w.wid)}" data-id="${esc(w.id)}"></div>`;
+}
+async function fillWineLabel(){
+  const el = document.getElementById('wine-label'); if(!el) return;
+  const wid = el.dataset.wid, id = el.dataset.id;
+  let v = LABEL_CACHE.get(wid);
+  if(v === undefined && FS_CONN && !PROEVE){
+    try{ const { db, FS, key } = FS_CONN; const s = await FS.getDoc(FS.doc(db, 'v', key, 'labels', wid)); v = s.exists() ? (s.data().img || null) : null; }catch(e){ v = null; }
+    LABEL_CACHE.set(wid, v);
+  }
+  const cur = document.getElementById('wine-label'); if(!cur || cur.dataset.wid !== wid) return;
+  const input = `<input type="file" accept="image/*" hidden onchange="uploadWineLabel(this,'${esc(wid)}','${esc(id)}')">`;
+  cur.innerHTML = v
+    ? `<img src="${v}" alt="Etiketten" onclick="showWineLabelBig('${esc(wid)}')"><label class="wl-change">Skift etiket${input}</label>`
+    : `<label class="wl-add">📷 Tilføj etiket${input}</label>`;
+}
+async function uploadWineLabel(input, wid, id){
+  const f = input.files && input.files[0]; if(!f) return;
+  setPill('Gemmer etiketten …', 'busy');
+  try{
+    const url = await dashShrinkPhoto(f);
+    if(!PROEVE){ const { db, FS, key } = FS_CONN; await FS.setDoc(FS.doc(db, 'v', key, 'labels', wid), { img:url, by: meName() || '', at: Date.now() }); }
+    LABEL_CACHE.set(wid, url);
+    setPill('Etiket gemt', 'ok');
+  }catch(e){ setPill('Etiketten kunne ikke gemmes – prøv igen', 'err'); }
+  setTimeout(()=>setPill(''), 2400);
+  fillWineLabel();
+}
+function showWineLabelBig(wid){
+  const v = LABEL_CACHE.get(wid); if(!v) return;
+  let el = document.getElementById('label-big'); if(!el){ el = document.createElement('div'); el.id = 'label-big'; document.body.appendChild(el); }
+  el.innerHTML = `<div class="lb-bg" onclick="this.parentNode.innerHTML=''"><img src="${v}" alt="Etiketten"><button type="button" aria-label="Luk">✕</button></div>`;
+}
+
 /* ============================================================ tooltip */
 const tip = document.getElementById('tip');
 function showTip(e, html){
@@ -1909,6 +1959,7 @@ function openWine(id, from){
   body.innerHTML = `<button class="icon-btn close" onclick="closeModal()" aria-label="Luk"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
     ${from?`<button class="back" data-evening="${from}">← Tilbage til aftenen</button>`:''}<div class="card-title" style="margin-bottom:8px">${fmtDate(w.date)} · medbragt af ${esc(w.owner)}</div>
     <h3>${esc(w.name)}</h3>
+    ${labelSlotHTML(w)}
     <div style="color:var(--text-dim)">Gættet af ${pnameHTML(w.guesser)}${(()=>{ const sib = ALL.filter(x=>x.wid===w.wid && x.id!==w.id); return sib.length ? ` · også gættet af ${sib.map(x=>`<span class="linkish" data-wine="${esc(x.id)}">${esc(x.guesser)} ${x.score} p</span>`).join(', ')}` : ''; })()}</div>
     ${(w.vtype||ratingAvg(w)!=null)?`<div class="wmeta-row">${typeChip(w)}${ratingTxt(w)}</div>`:''}
     ${ratingBars(w)}
@@ -2486,6 +2537,15 @@ if(window.ResizeObserver)new ResizeObserver(f).observe(document.body);f()})();
 
 /* the wine's card covers the page fully, so nothing behind it shows through */
 #modal-body.modal.card{background:var(--surface)!important;background-image:none!important;-webkit-backdrop-filter:none;backdrop-filter:none;opacity:1}
+
+.wl{margin:10px 0 6px}
+.wl:empty{display:none}
+.wl img{display:block;max-width:100%;max-height:300px;margin:0 auto 8px;object-fit:contain;border-radius:10px;cursor:zoom-in;box-shadow:0 4px 14px rgba(0,0,0,.12)}
+.wl-add,.wl-change{display:inline-flex;align-items:center;gap:6px;font:600 .9rem var(--fb);padding:8px 14px;border-radius:999px;border:1.5px dashed var(--border-strong,rgba(30,45,50,.45));color:var(--text);cursor:pointer}
+.wl-change{border-style:solid;font-size:.8rem;padding:5px 12px;display:table;margin:0 auto}
+#label-big .lb-bg{position:fixed;inset:0;z-index:400;background:rgba(0,0,0,.85);display:flex;align-items:center;justify-content:center;padding:calc(env(safe-area-inset-top,0px) + 20px) 16px calc(env(safe-area-inset-bottom,0px) + 20px)}
+#label-big img{max-width:100%;max-height:100%;object-fit:contain;border-radius:8px}
+#label-big button{position:absolute;top:calc(env(safe-area-inset-top,0px) + 14px);right:16px;width:40px;height:40px;border-radius:50%;border:0;background:rgba(255,255,255,.18);color:#fff;font-size:1.2rem}
 </style>
 </body>
 </html>

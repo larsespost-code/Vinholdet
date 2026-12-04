@@ -473,6 +473,16 @@ body.psheet-open{overflow:hidden}
 .rate-fine{display:flex;gap:10px;justify-content:center;margin-top:10px}
 .rate-fine .btn{min-width:64px}
 .rate-others{margin-top:12px;font-size:.95rem;color:var(--text-dim)}
+.label-btn{display:flex;align-items:center;justify-content:center;gap:8px;padding:14px;border:1.5px dashed var(--border-strong);border-radius:var(--r-sm,8px);color:var(--text);font-weight:600;cursor:pointer;background:var(--input,transparent)}
+.label-pick{display:flex;gap:14px;align-items:center}
+.label-thumb{width:84px;height:112px;object-fit:cover;border-radius:8px;border:1px solid var(--border);cursor:zoom-in}
+.label-acts{display:flex;flex-direction:column;align-items:flex-start;gap:8px}
+.label-acts .chip-pick{cursor:pointer}
+.reveal-photo{margin:16px auto 0;max-width:260px}
+.reveal-photo img{display:block;width:100%;max-height:340px;object-fit:contain;border-radius:10px;cursor:zoom-in;box-shadow:0 4px 14px rgba(0,0,0,.12)}
+#label-big .lb-bg{position:fixed;inset:0;z-index:400;background:rgba(0,0,0,.85);display:flex;align-items:center;justify-content:center;padding:calc(env(safe-area-inset-top,0px) + 20px) 16px calc(env(safe-area-inset-bottom,0px) + 20px)}
+#label-big img{max-width:100%;max-height:100%;object-fit:contain;border-radius:8px}
+#label-big button{position:absolute;top:calc(env(safe-area-inset-top,0px) + 14px);right:16px;width:40px;height:40px;border-radius:50%;border:0;background:rgba(255,255,255,.18);color:#fff;font-size:1.2rem}
 .info-i{display:inline-flex;align-items:center;justify-content:center;width:20px;height:20px;margin-left:6px;padding:0;border-radius:50%;border:1.5px solid var(--text-faint);background:transparent;color:var(--text-dim);font:italic 700 12px/1 Georgia,'Times New Roman',serif;cursor:pointer;vertical-align:2px;-webkit-tap-highlight-color:transparent}
 .info-i[aria-expanded="true"]{background:var(--text);border-color:var(--text);color:var(--bg)}
 .cat-info{font-size:.9rem;line-height:1.5;color:var(--text-dim);background:var(--bg-2);border-radius:10px;padding:10px 13px;margin:0 0 10px}
@@ -2201,6 +2211,72 @@ function dialKey(e){
 }
 const DIAL = { from:[226,232,239], to:[24,46,74], min:1, max:100, step:1, major:25, mid:5, start:75, label:v=>String(v), of:'af 100', aria:'Vurdering 1 til 100' };
 
+/* ================= ETIKETBILLEDE =================
+   The host may photograph the label. It is made small on the phone (≈100 KB) and kept in its
+   own document, labels/<wine id>, so the live sync of the round stays light. The guesser's
+   phone only fetches it once the answer is shown. */
+const LABELS = new Map(); // wine id → data URL, or null when there is none
+function labelsOn(){ return (USE_DB && BACKEND==='firebase') || PROEVE; }
+async function shrinkPhoto(file, maxSide = 1000, quality = 0.72){
+  const url = URL.createObjectURL(file);
+  try{
+    const img = await new Promise((ok, bad)=>{ const i = new Image(); i.onload = ()=>ok(i); i.onerror = bad; i.src = url; });
+    const k = Math.min(1, maxSide / Math.max(img.naturalWidth, img.naturalHeight));
+    const c = document.createElement('canvas'); c.width = Math.round(img.naturalWidth * k); c.height = Math.round(img.naturalHeight * k);
+    c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+    return c.toDataURL('image/jpeg', quality);
+  } finally { URL.revokeObjectURL(url); }
+}
+async function loadLabel(id){
+  if(LABELS.has(id)) return LABELS.get(id);
+  if(!USE_DB || BACKEND!=='firebase'){ return null; }
+  try{ const s = await DB.doc('labels/'+id).get(); const v = s.exists && s.data() && s.data().img || null; LABELS.set(id, v); return v; }
+  catch(e){ return null; }
+}
+async function saveLabel(id, dataUrl){
+  LABELS.set(id, dataUrl);
+  if(!USE_DB || BACKEND!=='firebase') return true;
+  try{ await DB.doc('labels/'+id).set({ img:dataUrl, by:MY_IDENTITY||'', at:Date.now() }); return true; }
+  catch(e){ return false; }
+}
+function labelEntryHtml(){
+  if(!labelsOn() || !ACTIVE) return '';
+  const v = LABELS.get(ACTIVE.id);
+  return `<div class="field" id="label-field">
+    <div class="field-label"><span class="txt">Etiket <span style="color:var(--text-faint);font-weight:400;text-transform:none;">(valgfrit · vises først, når facit afsløres)</span></span></div>
+    ${v ? `<div class="label-pick"><img src="${v}" alt="Etiket" class="label-thumb" onclick="showLabelBig('${ACTIVE.id}')"><div class="label-acts"><label class="chip-pick">Skift billede<input type="file" accept="image/*" hidden onchange="pickLabel(this)"></label><button type="button" class="chip-link" onclick="removeLabel()">Fjern</button></div></div>`
+        : `<label class="label-btn">📷 Tag billede af etiketten<input type="file" accept="image/*" hidden onchange="pickLabel(this)"></label>`}
+  </div>`;
+}
+async function pickLabel(input){
+  const f = input.files && input.files[0]; if(!f || !ACTIVE) return;
+  const id = ACTIVE.id, box = document.getElementById('label-field');
+  if(box) box.insertAdjacentHTML('beforeend', '<div class="hint" id="label-busy">Gemmer billedet …</div>');
+  try{
+    const url = await shrinkPhoto(f);
+    const ok = await saveLabel(id, url);
+    if(!ok) showToast('Billedet kunne ikke gemmes – prøv igen');
+  }catch(e){ showToast('Billedet kunne ikke læses'); }
+  const el = document.getElementById('label-field'); if(el && ACTIVE && ACTIVE.id===id) el.outerHTML = labelEntryHtml();
+}
+async function removeLabel(){
+  if(!ACTIVE) return; const id = ACTIVE.id; LABELS.set(id, null);
+  if(USE_DB && BACKEND==='firebase'){ try{ await DB.doc('labels/'+id).delete(); }catch(e){} }
+  const el = document.getElementById('label-field'); if(el) el.outerHTML = labelEntryHtml();
+}
+// In the result: the photo appears inside the reveal card once it has been fetched.
+function fillRevealLabel(){
+  const slot = document.getElementById('reveal-label'); if(!slot || !ACTIVE) return;
+  const id = ACTIVE.id;
+  loadLabel(id).then(v=>{ const s = document.getElementById('reveal-label'); if(!s || !ACTIVE || ACTIVE.id!==id) return;
+    s.innerHTML = v ? `<img src="${v}" alt="Etiketten" onclick="showLabelBig('${id}')">` : ''; s.hidden = !v; });
+}
+function showLabelBig(id){
+  const v = LABELS.get(id); if(!v) return;
+  let el = document.getElementById('label-big'); if(!el){ el = document.createElement('div'); el.id = 'label-big'; document.body.appendChild(el); }
+  el.innerHTML = `<div class="lb-bg" onclick="this.parentNode.innerHTML=''"><img src="${v}" alt="Etiketten"><button type="button" aria-label="Luk">✕</button></div>`;
+}
+
 /* ================= RENDER: GAME ================= */
 function renderGame(){
   if(!ACTIVE) return renderIdle();
@@ -2329,6 +2405,7 @@ function renderEntry(){
         <div class="field-label"><span class="txt">Vinens navn <span class="req" title="Skal udfyldes">•</span> <span style="color:var(--text-faint);font-weight:400;text-transform:none;">(dette er ikke pointgivende, men bare for at kunne genkende vinen)</span></span></div>
         <input type="text" placeholder="fx Domaine X, Cuvée Y" value="${esc(ACTIVE.wineNote)}" oninput="updNote(this.value)">
       </div>
+      ${labelEntryHtml()}
       <div class="field">
         <div class="field-label"><span class="txt">Vintype <span style="color:var(--text-faint);font-weight:400;text-transform:none;">(ses ikke af gætteren)</span></span></div>
         <div class="chips" id="wtype-chips">${WINE_TYPES.map(t=>`<div class="chip-pick ${ACTIVE.wineType===t?'selected':''}" data-t="${t}" onclick="setWineType('${t}')">${t}</div>`).join('')}</div>
@@ -3090,6 +3167,7 @@ function revealBoxHtml(r){
       <div class="reveal-name">${esc(name)}</div>
       ${year ? `<div class="reveal-year">${esc(year)}</div>` : ''}
       ${facts.length ? `<div class="reveal-facts">${facts.map(esc).join('<span>·</span>')}</div>` : ''}
+      ${labelsOn() ? `<div class="reveal-photo" id="reveal-label" hidden></div>` : ''}
     </div>
   </div>`;
 }
@@ -3598,6 +3676,7 @@ function render(){
   LAST_SCREEN_KEY = screenKey;
   if(PROEVE && VIEW==='game') html = proeveBarHtml() + html;
   c.innerHTML = html;
+  fillRevealLabel();
   dialBind();
   if(!needsIdentity && VIEW==='game' && ACTIVE && ACTIVE.phase==='result'){
     // the bottle must be in view when the result appears — wherever this phone was scrolled to
