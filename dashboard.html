@@ -886,7 +886,8 @@ function tasteRadarSVG(P, axes, valOf){
   return `<svg class="rd-svg" viewBox="-44 -8 ${S+88} ${S+16}" role="img" aria-label="Radar over vinens profil">${rings}${spokes}${series}${labels}</svg>`;
 }
 function tasteDetailHTML(w){
-  const E = tasteEntries([w]); if(!E.length) return '';
+  const E = tasteEntries([w]), canEdit = PROEVE || !!FS_ROUNDS[w.wid];
+  if(!E.length) return canEdit ? `<div class="tn-detail"><div class="card-title" style="margin:18px 0 4px">Smagsnoter</div>${tasteEditBox(w, null)}</div>` : '';
   const withProf = E.filter(e=>TASTE_AXES.some(a=>e.prof[a.k]>=1));
   const axes = TASTE_AXES.filter(a=>withProf.some(e=>e.prof[a.k]>=1));
   const P = withProf.map(e=>e.p);
@@ -901,9 +902,80 @@ function tasteDetailHTML(w){
     ${E.filter(e=>e.tags.length || e.note).map(e=>`<div class="tn-item">
       <div class="tn-who">${pnameHTML(e.p)}</div>
       ${e.tags.length ? `<div class="tn-tags">${e.tags.map(t=>`<span>${esc(t)}</span>`).join('')}</div>` : ''}
-      ${e.note ? `<div class="tn-note">${esc(e.note)}</div>` : ''}</div>`).join('')}</div>`;
+      ${e.note ? `<div class="tn-note">${esc(e.note)}</div>` : ''}</div>`).join('')}
+    ${canEdit ? tasteEditBox(w, E.find(e=>norm(e.p)===norm(meName()||''))) : ''}</div>`;
 }
 
+
+/* ---- editing your own tasting notes afterwards: tags, profile and your own words ---- */
+const TASTE_CACHE_KEY = 'vinholdet_tasting';
+let TEDIT = null; // { id, wid, tags, profile, note } while the editor is open
+function tasteEditBox(w, mine){
+  const me = meName();
+  if(!me) return `<div class="re-box" id="te-box"><span>Ret dine smagsnoter – hvem er du?</span><span class="re-who">${PLAYERS.map(p=>`<button type="button" class="re-btn" onclick="setMeName('${esc(p)}');openWine('${esc(w.id)}')">${esc(p)}</button>`).join('')}</span></div>`;
+  return `<div class="re-box" id="te-box"><span>${mine ? 'Dine smagsnoter' : 'Du har ingen smagsnoter på denne vin'}</span><button type="button" class="re-btn" onclick="openTasteEdit('${esc(w.id)}')">${mine ? 'Ret' : 'Tilføj'}</button></div>`;
+}
+function tasteAxesFor(w){
+  const t = w.vtype || '';
+  return TASTE_AXES.filter(a=> a.k==='tannin' ? (!t || t==='rod' || t==='orange') : a.k==='bobler' ? t==='bobler' : a.k==='sodme' ? t!=='rod' : true);
+}
+function openTasteEdit(id){
+  const w = ALL.find(x=>x.id===id), me = meName(); if(!w || !me) return;
+  const map = PROEVE ? proeveMap() : TASTE.map, e = (map && map[w.wid] && Object.entries(map[w.wid]).find(([n])=>norm(n)===norm(me))) || null, cur = e ? e[1] : {};
+  TEDIT = { id, wid:w.wid, me, tags: Array.isArray(cur.tags) ? cur.tags.slice() : [], profile: Object.assign({}, cur.profile||{}), note: cur.note || '', base: cur.base || '', profil: cur.profil || '' };
+  drawTasteEdit();
+}
+function drawTasteEdit(){
+  const box = document.getElementById('te-box'), t = TEDIT; if(!box || !t) return;
+  const w = ALL.find(x=>x.id===t.id);
+  const on = new Set(t.tags.map(x=>x.toLowerCase()));
+  // suggestions: what the others noted on this wine, then the most used notes overall
+  const map = PROEVE ? proeveMap() : (TASTE.map || {}), cnt = new Map();
+  Object.entries(map[t.wid] || {}).forEach(([n, e])=>{ if(norm(n)!==norm(t.me)) (e.tags||[]).forEach(x=>cnt.set(x, (cnt.get(x)||0) + 100)); });
+  Object.values(map).forEach(r=>Object.values(r||{}).forEach(e=>(e.tags||[]).forEach(x=>cnt.set(x, (cnt.get(x)||0) + 1))));
+  const sugg = [...cnt.entries()].sort((a,b)=>b[1]-a[1]).map(x=>x[0]).filter(x=>!on.has(x.toLowerCase())).slice(0, 12);
+  box.classList.add('open');
+  box.innerHTML = `<div class="te">
+    <div class="te-h">Dine smagsnoter</div>
+    <div class="te-chips">${t.tags.length ? t.tags.map((x,i)=>`<button type="button" class="te-chip on" onclick="TEDIT.tags.splice(${i},1);drawTasteEdit()" aria-label="Fjern ${esc(x)}">${esc(x)} <b>×</b></button>`).join('') : '<span class="te-none">Ingen endnu</span>'}</div>
+    <div class="te-add"><input type="text" id="te-new" maxlength="30" placeholder="+ Tilføj, fx “grafit”" onkeydown="if(event.key==='Enter'){event.preventDefault();addTasteEditTag()}"><button type="button" class="re-btn" onclick="addTasteEditTag()">Tilføj</button></div>
+    ${sugg.length ? `<div class="te-sub">Forslag</div><div class="te-chips">${sugg.map(x=>`<button type="button" class="te-chip" onclick="TEDIT.tags.push(this.dataset.t);drawTasteEdit()" data-t="${esc(x)}">+ ${esc(x)}</button>`).join('')}</div>` : ''}
+    <div class="te-h" style="margin-top:14px">Profil</div>
+    ${tasteAxesFor(w).map(a=>{ const v = +t.profile[a.k] || 0; return `<div class="te-ax"><span class="te-axl">${a.l}</span><span class="te-steps">${a.w.map((word,i)=>`<button type="button" class="${v===i+1?'on':''}" title="${esc(word)}" onclick="TEDIT.profile['${a.k}']=${v===i+1?'null':i+1};drawTasteEdit()">${i+1}</button>`).join('')}</span><span class="te-word">${v ? esc(a.w[v-1]) : 'Ikke angivet'}</span></div>`; }).join('')}
+    <div class="te-h" style="margin-top:14px">Dine egne noter</div>
+    <textarea id="te-note" rows="3" maxlength="2000" oninput="TEDIT.note=this.value" placeholder="Hvad lagde du mærke til? Fx hvordan vinen var på dag 2">${esc(t.note)}</textarea>
+    <div class="re-actions"><button type="button" class="re-btn" onclick="TEDIT=null;openWine('${esc(t.id)}')">Annuller</button><button type="button" class="re-btn primary" onclick="saveTasteEdit()">Gem</button></div>
+  </div>`;
+}
+function addTasteEditTag(){
+  const el = document.getElementById('te-new'); if(!el || !TEDIT) return;
+  let x = el.value.replace(/\s+/g,' ').trim().slice(0,30); if(!x) return;
+  x = x[0].toUpperCase() + x.slice(1);
+  if(!TEDIT.tags.some(y=>y.toLowerCase()===x.toLowerCase())) TEDIT.tags.push(x);
+  drawTasteEdit(); const n = document.getElementById('te-new'); if(n) n.focus();
+}
+async function saveTasteEdit(){
+  const t = TEDIT; if(!t) return;
+  const profile = {}; TASTE_AXES.forEach(a=>{ const v = +t.profile[a.k]; profile[a.k] = v>=1 && v<=5 ? v : null; });
+  const entry = { tags: t.tags.slice(), profile, note: String(t.note||'').trim(), base: t.base, profil: t.profil };
+  const btn = document.querySelector('#te-box .re-btn.primary'); if(btn){ btn.disabled = true; btn.textContent = 'Gemmer …'; }
+  if(PROEVE){ const m = proeveMap(); m[t.wid] = m[t.wid] || {}; m[t.wid][t.me] = entry; }
+  else{
+    try{
+      const { db, FS, key } = FS_CONN;
+      await FS.updateDoc(FS.doc(db, 'v', key, 'rounds', t.wid), new FS.FieldPath('tasting', t.me), entry);
+      const r = FS_ROUNDS[t.wid]; r.tasting = Object.assign({}, r.tasting, { [t.me]: entry });
+      TASTE.map = TASTE.map || {}; TASTE.map[t.wid] = Object.assign({}, TASTE.map[t.wid], { [t.me]: entry });
+      try{ localStorage.setItem(TASTE_CACHE_KEY, JSON.stringify(TASTE.map)); }catch(e){}
+    }catch(e){
+      if(btn){ btn.disabled = false; btn.textContent = 'Gem'; }
+      setPill('Kunne ikke gemme – tjek forbindelsen og prøv igen', 'err'); setTimeout(()=>setPill(''), 4000); return;
+    }
+  }
+  const id = t.id; TEDIT = null;
+  openWine(id);
+  setPill('Smagsnoter gemt', 'ok'); setTimeout(()=>setPill(''), 2200);
+}
 
 /* ---- correcting your own rating afterwards (a slip of the finger, or the wine opened up on day 2) ----
    The rating is changed in the app's database and in the sheet; the statistics read both. */
@@ -2393,6 +2465,27 @@ if(window.ResizeObserver)new ResizeObserver(f).observe(document.body);f()})();
 .re-ends{display:flex;justify-content:space-between;font-size:.8rem;color:var(--text-faint)}
 .re-actions{display:flex;justify-content:flex-end;gap:8px;margin-top:10px}
 .re-hint{font-size:.8rem;color:var(--text-faint);margin-top:8px}
+
+.te{display:flex;flex-direction:column;gap:6px}
+.te-h{font-weight:700;color:var(--text);font-size:.95rem}
+.te-sub{font-size:.75rem;letter-spacing:.08em;text-transform:uppercase;color:var(--text-faint);margin-top:6px}
+.te-chips{display:flex;flex-wrap:wrap;gap:6px}
+.te-chip{font:500 .88rem var(--fb);padding:5px 11px;border-radius:999px;border:1px solid var(--border-strong,rgba(30,45,50,.45));background:transparent;color:var(--text);cursor:pointer}
+.te-chip.on{background:var(--text);color:var(--bg);border-color:var(--text)}
+.te-chip b{font-weight:700;margin-left:2px}
+.te-none{color:var(--text-faint);font-size:.9rem}
+.te-add{display:flex;gap:8px;margin-top:4px}
+.te-add input{flex:1;min-width:0;font:16px var(--fb);padding:7px 12px;border-radius:999px;border:1.5px dashed var(--border-strong,rgba(30,45,50,.45));background:transparent;color:var(--text)}
+.te-ax{display:grid;grid-template-columns:78px auto 1fr;gap:8px;align-items:center;padding:3px 0}
+.te-axl{font-size:.9rem;color:var(--text-dim)}
+.te-steps{display:flex;gap:4px}
+.te-steps button{width:30px;height:30px;border-radius:50%;border:1px solid var(--border-strong,rgba(30,45,50,.45));background:transparent;color:var(--text-dim);font:600 .8rem var(--fb);cursor:pointer;padding:0}
+.te-steps button.on{background:var(--text);color:var(--bg);border-color:var(--text)}
+.te-word{font-size:.85rem;color:var(--text);font-weight:600;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#te-note{width:100%;box-sizing:border-box;font:16px/1.45 var(--fb);padding:10px 12px;border-radius:10px;border:1.5px solid var(--border,rgba(30,45,50,.16));background:transparent;color:var(--text);resize:vertical}
+
+/* the wine's card covers the page fully, so nothing behind it shows through */
+#modal-body.modal.card{background:var(--surface)!important;background-image:none!important;-webkit-backdrop-filter:none;backdrop-filter:none;opacity:1}
 </style>
 </body>
 </html>
