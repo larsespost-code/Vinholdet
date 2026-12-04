@@ -2266,27 +2266,44 @@ async function scanLabel(){
   }
   const filled = applyScan(j.scan);
   render();
-  showToast(filled.length ? 'Udfyldt: ' + filled.join(', ') + ' – tjek felterne' : 'Ingen nye felter at udfylde');
+  showToast(filled.length ? 'Udfyldt: ' + filled.join(', ') + ' – tjek felterne' : 'Etiketten gav ingen nye oplysninger – felterne du selv har udfyldt, ændres ikke');
 }
-// Only empty fields are filled, so nothing the host typed is overwritten; names are matched to the app's lists.
+// Fields are filled when empty, or when they still hold what an earlier scan of this wine put there
+// (a new photo of another bottle replaces the old scan) — so nothing the host typed is overwritten.
+let SCAN_OWN = { id:null, v:{} };
 function applyScan(sc){
   const t = ACTIVE.truth, filled = [];
-  const put = (id, label, v) => { v = String(v||'').trim(); if(!v || String(t[id]||'').trim()) return;
-    pickApply('truth', id, v); markDirty('truth.'+id, t[id]); filled.push(label); };
-  if(sc.navn && !String(ACTIVE.wineNote||'').trim()){ updNote(String(sc.navn).trim()); filled.push('navn'); }
-  if(sc.vintype && !ACTIVE.wineType && WINE_TYPES.includes(sc.vintype)){ ACTIVE.wineType = sc.vintype; markDirty('wineType', sc.vintype); filled.push('vintype'); }
-  const land = findIn(VINDATA.lande, sc.land || '') || sc.land;
-  put('land', 'land', land);
-  const reg = Object.values(VINDATA.regioner).flat().find(r=>vkey(r)===vkey(sc.region||'')) || sc.region;
-  put('region', 'region', reg);
-  const app = sc.appellation ? (Object.values(VINDATA.appellationer).flat().find(a=>vkey(dispLabel('appellation', a))===vkey(sc.appellation) || vkey(a)===vkey(sc.appellation)) || sc.appellation) : '';
-  put('appellation', 'appellation', app);
+  if(SCAN_OWN.id !== ACTIVE.id) SCAN_OWN = { id: ACTIVE.id, v:{} };
+  const prev = SCAN_OWN.v, own = {};
+  const cur = k => String((k==='navn' ? ACTIVE.wineNote : k==='vintype' ? ACTIVE.wineType : t[k]) || '').trim();
+  const free = k => !cur(k) || (prev[k] !== undefined && prev[k] === cur(k));
+  const set = (k, v) => {
+    if(k==='navn') updNote(v);
+    else if(k==='vintype'){ ACTIVE.wineType = v; markDirty('wineType', v); }
+    else if(k==='aargang') updTruth('aargang', v);
+    else { if(v) pickApply('truth', k, v); else t[k] = v; markDirty('truth.'+k, t[k]); }
+  };
+  const put = (k, label, v) => {
+    v = String(v||'').trim();
+    if(!free(k)) return;
+    if(!v){ if(cur(k) && prev[k] === cur(k)) set(k, ''); return; } // stale value from the previous scan
+    own[k] = v;
+    if(v === cur(k)) return;
+    set(k, v); filled.push(label);
+  };
+  put('navn', 'navn', sc.navn);
+  put('vintype', 'vintype', WINE_TYPES.includes(sc.vintype) ? sc.vintype : '');
+  put('land', 'land', findIn(VINDATA.lande, sc.land || '') || sc.land);
+  put('region', 'region', Object.values(VINDATA.regioner).flat().find(r=>vkey(r)===vkey(sc.region||'')) || sc.region);
+  put('appellation', 'appellation', sc.appellation ? (Object.values(VINDATA.appellationer).flat().find(a=>vkey(dispLabel('appellation', a))===vkey(sc.appellation) || vkey(a)===vkey(sc.appellation)) || sc.appellation) : '');
   const grape = n => { const g = n && GRAPE_BY.get(vkey(n)); return g ? g[0] : n; };
   put('drue1', 'drue', grape(sc.drue1));
   put('drue2', 'yderligere drue', grape(sc.drue2));
   put('type', 'type', sc.type ? (VINDATA.betegnelser.map(x=>x[0]).find(x=>vkey(x)===vkey(sc.type)) || sc.type) : '');
   const y = String(sc.aargang||'').trim();
-  if((/^\d{4}$/.test(y) || y==='NV') && !String(t.aargang||'').trim()){ updTruth('aargang', y); filled.push('årgang'); }
+  put('aargang', 'årgang', (/^\d{4}$/.test(y) || y==='NV') ? y : '');
+  SCAN_OWN.v = Object.assign({}, prev, own);
+  Object.keys(SCAN_OWN.v).forEach(k=>{ if(!(k in own) && SCAN_OWN.v[k] !== cur(k)) delete SCAN_OWN.v[k]; });
   queueSave();
   return filled;
 }
