@@ -1039,7 +1039,9 @@ async function saveRateEdit(id){
 /* ---- the wine's label photo: shown at the top of the wine's card; it can be added afterwards ---- */
 const LABEL_CACHE = new Map(); // wid → data URL or null
 
-/* ---- cropping a label photo: a frame to move and resize by its corners ---- */
+/* ---- cropping a label photo: a 3:4 portrait frame to move and resize by its corners,
+   the same shape as the label everywhere it is shown ---- */
+const CROP_RATIO = 3/4; // width : height
 function cropImage(src, maxSide = 1000, quality = 0.72){
   return new Promise(resolve=>{
     const img = new Image();
@@ -1047,38 +1049,46 @@ function cropImage(src, maxSide = 1000, quality = 0.72){
       let el = document.getElementById('cropper'); if(!el){ el = document.createElement('div'); el.id = 'cropper'; document.body.appendChild(el); }
       el.innerHTML = `<div class="cr-bg"><div class="cr-top"><b>Beskær etiketten</b><span>Træk i rammen eller dens hjørner</span></div>
         <div class="cr-stage"><div class="cr-wrap"><img alt="" draggable="false"><div class="cr-box"><i data-c="nw"></i><i data-c="ne"></i><i data-c="sw"></i><i data-c="se"></i></div></div></div>
-        <div class="cr-acts"><button type="button" data-a="cancel">Annuller</button><button type="button" data-a="all">Hele billedet</button><button type="button" data-a="ok" class="primary">Brug udsnit</button></div></div>`;
+        <div class="cr-acts"><button type="button" data-a="cancel">Annuller</button><button type="button" data-a="max">Størst mulig</button><button type="button" data-a="ok" class="primary">Brug udsnit</button></div></div>`;
       const wrap = el.querySelector('.cr-wrap'), box = el.querySelector('.cr-box'), pic = el.querySelector('img');
       pic.src = src;
-      let r = { x:.08, y:.08, w:.84, h:.84 }; // fractions of the picture
-      const MIN = .08;
-      const draw = () => { box.style.left = r.x*100+'%'; box.style.top = r.y*100+'%'; box.style.width = r.w*100+'%'; box.style.height = r.h*100+'%'; };
+      // the frame in fractions of the picture; its height follows its width: h = w * A
+      const A = (img.naturalWidth / img.naturalHeight) / CROP_RATIO;
+      const WMAX = Math.min(1, 1 / A), MIN = .12 * WMAX;
+      const maxBox = s => { const w = WMAX * s; return { x:(1 - w)/2, y:(1 - w*A)/2, w }; };
+      let r = maxBox(.9);
+      const draw = () => { box.style.left = r.x*100+'%'; box.style.top = r.y*100+'%'; box.style.width = r.w*100+'%'; box.style.height = r.w*A*100+'%'; };
       draw();
       let drag = null;
       box.addEventListener('pointerdown', e=>{ e.preventDefault(); const b = wrap.getBoundingClientRect();
         drag = { c: e.target.dataset.c || 'move', x0: e.clientX, y0: e.clientY, r0: { ...r }, bw: b.width, bh: b.height };
         try{ box.setPointerCapture(e.pointerId); }catch(_){} });
       box.addEventListener('pointermove', e=>{ if(!drag) return;
-        const dx = (e.clientX - drag.x0) / drag.bw, dy = (e.clientY - drag.y0) / drag.bh, o = drag.r0, n = { ...o };
-        if(drag.c === 'move'){ n.x = Math.min(1 - o.w, Math.max(0, o.x + dx)); n.y = Math.min(1 - o.h, Math.max(0, o.y + dy)); }
+        const dx = (e.clientX - drag.x0) / drag.bw, dy = (e.clientY - drag.y0) / drag.bh, o = drag.r0, oh = o.w * A;
+        if(drag.c === 'move'){ r = { w:o.w, x: Math.min(1 - o.w, Math.max(0, o.x + dx)), y: Math.min(1 - oh, Math.max(0, o.y + dy)) }; }
         else{
-          if(drag.c.includes('w')){ n.x = Math.min(o.x + o.w - MIN, Math.max(0, o.x + dx)); n.w = o.x + o.w - n.x; }
-          if(drag.c.includes('e')){ n.w = Math.min(1 - o.x, Math.max(MIN, o.w + dx)); }
-          if(drag.c.includes('n')){ n.y = Math.min(o.y + o.h - MIN, Math.max(0, o.y + dy)); n.h = o.y + o.h - n.y; }
-          if(drag.c.includes('s')){ n.h = Math.min(1 - o.y, Math.max(MIN, o.h + dy)); }
+          const west = drag.c.includes('w'), north = drag.c.includes('n');
+          // the opposite corner stays put; the frame grows by the larger of the two finger movements
+          const ax = west ? o.x + o.w : o.x, ay = north ? o.y + oh : o.y;
+          const gx = west ? -dx : dx, gy = (north ? -dy : dy) / A;
+          let w = o.w + (Math.abs(gx) > Math.abs(gy) ? gx : gy);
+          const roomX = west ? ax : 1 - ax, roomY = (north ? ay : 1 - ay) / A;
+          w = Math.max(MIN, Math.min(w, roomX, roomY));
+          r = { w, x: west ? ax - w : ax, y: north ? ay - w*A : ay };
         }
-        r = n; draw(); });
+        draw(); });
       const stop = () => { drag = null; };
       box.addEventListener('pointerup', stop); box.addEventListener('pointercancel', stop);
-      const finish = whole => {
-        const q = whole ? { x:0, y:0, w:1, h:1 } : r;
-        const sw = img.naturalWidth * q.w, sh = img.naturalHeight * q.h, k = Math.min(1, maxSide / Math.max(sw, sh));
+      const finish = () => {
+        const sw = img.naturalWidth * r.w, sh = sw / CROP_RATIO, k = Math.min(1, maxSide / sh);
         const c = document.createElement('canvas'); c.width = Math.max(1, Math.round(sw * k)); c.height = Math.max(1, Math.round(sh * k));
-        c.getContext('2d').drawImage(img, img.naturalWidth * q.x, img.naturalHeight * q.y, sw, sh, 0, 0, c.width, c.height);
+        c.getContext('2d').drawImage(img, img.naturalWidth * r.x, img.naturalHeight * r.y, sw, sh, 0, 0, c.width, c.height);
         el.innerHTML = ''; resolve(c.toDataURL('image/jpeg', quality));
       };
       el.querySelector('.cr-acts').addEventListener('click', e=>{ const a = e.target.dataset && e.target.dataset.a; if(!a) return;
-        if(a === 'cancel'){ el.innerHTML = ''; resolve(null); } else finish(a === 'all'); });
+        if(a === 'cancel'){ el.innerHTML = ''; resolve(null); }
+        else if(a === 'max'){ r = maxBox(1); draw(); }
+        else finish(); });
     };
     img.onerror = () => resolve(null);
     img.src = src;
