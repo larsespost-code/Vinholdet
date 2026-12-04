@@ -2235,6 +2235,64 @@ const DIAL = { from:[226,232,239], to:[24,46,74], min:1, max:100, step:1, major:
 
 /* ---- reading the label: the photo goes to the sheet's script, which asks Claude to read it
    (the API key lives only in the script). The answer fills the fields that are still empty. ---- */
+/* What Claude is asked lives here in the app; the sheet's script only adds the key and passes it on. */
+const SCAN_MODEL = 'claude-opus-5-5';
+const SCAN_SCHEMA = {
+  type: 'object', additionalProperties: false,
+  required: ['navn','land','region','appellation','drue1','drue2','aargang','type','vintype','drue_paa_etiketten'],
+  properties: {
+    navn:        { type:'string', description:'Vinens navn: producent og evt. cuvée, som på etiketten' },
+    land:        { type:'string', description:'Landet på dansk, fx Frankrig, Italien, Spanien, Tyskland, Østrig, Portugal, USA' },
+    region:      { type:'string', description:'Den store vingeografiske enhed, fx Bourgogne, Bordeaux, Rhône, Piemonte, Toscana, Mosel, Rioja, Jura' },
+    appellation: { type:'string', description:'Den officielle appellation på etiketten (AOC/DOCG/DO/AVA/GI) uden endelsen; tom hvis den er det samme som regionen eller ikke står der' },
+    drue1:       { type:'string', description:'Den dominerende druesort' },
+    drue2:       { type:'string', description:'En yderligere druesort ved blend, ellers tom' },
+    aargang:     { type:'string', description:'Årgangen som firecifret årstal, NV for non-vintage, eller tom' },
+    type:        { type:'string', description:'Officiel type-/kvalitetsbetegnelse på etiketten, fx Grand Cru, Premier Cru, Brut, Spätlese, Riserva, Gran Reserva; ellers tom' },
+    vintype:     { type:'string', enum:['Rød','Hvid','Rosé','Orange','Bobler','Restsød/Sød',''] },
+    drue_paa_etiketten: { type:'boolean', description:'true hvis druesorten står på etiketten, false hvis den er udledt af appellationen' },
+  },
+};
+const SCAN_PROMPT = [
+  'Du hjælper en dansk blindsmagnings-app. Billedet viser en vinetiket (evt. en bagetiket).',
+  'Udfyld felterne ud fra det, der står på etiketten. Skriv region, appellation, druer og betegnelser på originalsproget som på etiketten (fx "Côte-Rôtie", "Brunello di Montalcino"), men landet på dansk.',
+  'Står druesorten ikke på etiketten, så angiv den typiske dominerende drue for appellationen og vintypen (fx rød Gevrey-Chambertin → Pinot Noir, Chablis → Chardonnay, Barolo → Nebbiolo) og sæt drue_paa_etiketten til false.',
+  'Er appellationen også selve regionen (fx Champagne, Rioja), så skriv den kun under region og lad appellation være tom.',
+  'Legende skrifttyper: læs bogstaver, som de er ment (en tegnet cirkel midt i et ord er ofte et O).',
+  'Lad et felt være tomt, hvis det hverken står på etiketten eller kan udledes sikkert. Gæt aldrig årgangen.',
+].join('\n');
+const SEARCH_PROMPT = [
+  'Søg nu på nettet efter netop denne vin for at udfylde det, som etiketten ikke siger: producent, drue(r), appellation, region og evt. årgang.',
+  'Brug navnet, producenten, appellationen og evt. lotkoder fra etiketten som søgeord. Producentens egen side, vinhandlere og vinmonopoler er gode kilder.',
+  'Skriv kun noget, som kilderne bekræfter for netop denne cuvée. Navn skal være "Producent – Cuvée", hvis producenten findes.',
+  'Svar til sidst med ét JSON-objekt og intet andet, med felterne: navn, land, region, appellation, drue1, drue2, aargang, type, vintype, drue_paa_etiketten, kilde.',
+  'vintype er en af: Rød, Hvid, Rosé, Orange, Bobler, Restsød/Sød eller tom. drue_paa_etiketten er true, hvis druen er bekræftet af en kilde eller står på etiketten. kilde er URL\'en på den bedste kilde, ellers tom.',
+].join('\n');
+// Returns { ok, scan, err, searched } — the same shape for a plain scan and a search.
+async function askLabel(img, search){
+  const cfg = loadBackendCfg(); if(!cfg) return { err:'no_backend' };
+  const m = /^data:(image\/(?:jpeg|png|webp));base64,(.+)$/.exec(String(img||'')); if(!m) return { err:'bad_image' };
+  const content = [{ type:'image', source:{ type:'base64', media_type:m[1], data:m[2] } }, { type:'text', text: search ? SCAN_PROMPT + '\n\n' + SEARCH_PROMPT : SCAN_PROMPT }];
+  const body = { model: SCAN_MODEL, max_tokens: 8000, fallbacks: 'default', messages: [{ role:'user', content }],
+    output_config: search ? { effort:'low' } : { effort:'low', format:{ type:'json_schema', schema: SCAN_SCHEMA } } };
+  if(search) body.tools = [{ type:'web_search_20260209', name:'web_search', max_uses:3 }];
+  let j;
+  try{
+    const res = await fetch(cfg.url, { method:'POST', redirect:'follow', headers:{ 'Content-Type':'text/plain;charset=utf-8' },
+      body: JSON.stringify({ k:cfg.key, op:'scan', body, betas:['server-side-fallback-2026-07-01'] }) });
+    j = await res.json();
+  }catch(e){ return { err:'network' }; }
+  if(!j || !j.ok) return { err: (j && j.err) || 'network' };
+  if(!j.resp) return { err: j.err === 'bad_image' ? 'old_script' : (j.err || 'old_script') }; // the old script wanted the photo itself
+  const r = j.resp;
+  if(r.stop_reason === 'refusal') return { err:'refusal' };
+  const blocks = r.content || [];
+  let last = -1; blocks.forEach((b, i)=>{ if(b.type === 'web_search_tool_result') last = i; });
+  const text = blocks.slice(last + 1).filter(b=>b.type === 'text').map(b=>b.text).join('');
+  const a = text.indexOf('{'), z = text.lastIndexOf('}');
+  if(a < 0 || z < a) return { err:'bad_answer' };
+  try{ return { ok:true, scan: JSON.parse(text.slice(a, z + 1)), searched: !!search }; }catch(e){ return { err:'bad_answer' }; }
+}
 let SCAN_BUSY = false, SEARCH_BUSY = false;
 let LAST_SCAN = { id:null, sc:null }; // the last answer for this wine — decides whether a web search is offered
 const SCAN_ERRORS = {
@@ -2242,6 +2300,8 @@ const SCAN_ERRORS = {
   bad_api_key: 'Nøglen til etiketscan virker ikke – tjek den i regnearkets script.',
   no_credit: 'Etiketscan er sat på pause – kreditten er brugt op. Udfyld felterne selv, eller fyld op på console.anthropic.com.',
   unknown_op: 'Regnearkets script skal opdateres, før etiketscan virker.',
+  old_script: 'Regnearkets script skal opdateres (etiketscan-filen), før etiketscan virker.',
+  no_backend: 'Etiketscan kræver forbindelse til regnearket.',
   refusal: 'Etiketten kunne ikke læses. Udfyld felterne selv.',
   bad_answer: 'Etiketten kunne ikke læses. Prøv et skarpere billede, eller udfyld felterne selv.',
 };
@@ -2263,19 +2323,11 @@ function searchButtonHtml(){
 async function searchLabel(){
   if(!ACTIVE || SEARCH_BUSY || SCAN_BUSY) return;
   const id = ACTIVE.id, img = LABELS.get(id); if(!img) return;
-  const cfg = loadBackendCfg();
-  if(!cfg){ showToast('Søgning kræver forbindelse til regnearket'); return; }
   SEARCH_BUSY = true; render();
-  let j = null;
-  try{
-    const res = await fetch(cfg.url, { method:'POST', redirect:'follow', headers:{ 'Content-Type':'text/plain;charset=utf-8' },
-      body: JSON.stringify({ k:cfg.key, op:'scan', img, search:true }) });
-    j = await res.json();
-  }catch(e){ j = { ok:false, err:'network' }; }
+  const j = await askLabel(img, true);
   SEARCH_BUSY = false;
   if(!ACTIVE || ACTIVE.id !== id){ return; }
-  if(j && j.ok && !j.searched && !j.err){ showToast('Regnearkets script skal opdateres, før søgning virker.', 6000); render(); return; }
-  const err = !j ? 'network' : j.err;
+  const err = j.err;
   if(err || !j.scan){ showToast(SCAN_ERRORS[err] || ('Søgningen virker ikke lige nu – prøv igen om lidt (' + String(err||'ukendt').slice(0,160) + ')'), 7000); render(); return; }
   LAST_SCAN = { id, sc: j.scan, searched: true };
   const filled = applyScan(j.scan);
@@ -2286,18 +2338,11 @@ async function searchLabel(){
 async function scanLabel(){
   if(!ACTIVE || SCAN_BUSY) return;
   const id = ACTIVE.id, img = LABELS.get(id); if(!img) return;
-  const cfg = loadBackendCfg();
-  if(!cfg){ showToast('Etiketscan kræver forbindelse til regnearket'); return; }
   SCAN_BUSY = true; const b = document.getElementById('scan-btn'); if(b){ b.disabled = true; b.textContent = 'Læser etiketten …'; }
-  let j = null;
-  try{
-    const res = await fetch(cfg.url, { method:'POST', redirect:'follow', headers:{ 'Content-Type':'text/plain;charset=utf-8' },
-      body: JSON.stringify({ k:cfg.key, op:'scan', img }) });
-    j = await res.json();
-  }catch(e){ j = { ok:false, err:'network' }; }
+  const j = await askLabel(img, false);
   SCAN_BUSY = false;
   if(!ACTIVE || ACTIVE.id !== id) return;
-  const err = !j ? 'network' : !j.ok ? j.err : j.err;
+  const err = j.err;
   if(err || !j.scan){
     showToast(SCAN_ERRORS[err] || ('Etiketscan virker ikke lige nu – prøv igen om lidt (' + String(err||'ukendt').slice(0,160) + ')'), 7000); render(); return;
   }
