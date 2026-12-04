@@ -491,6 +491,7 @@ body.psheet-open{overflow:hidden}
 #cropper .cr-acts{display:flex;gap:8px;padding-top:12px;position:relative;z-index:2;background:#111}
 #cropper .cr-acts button{flex:1;font:600 .95rem system-ui,sans-serif;padding:12px 8px;border-radius:12px;border:1.5px solid #fff;background:transparent;color:#fff}
 #cropper .cr-acts button.primary{background:#fff;color:#111}
+#cropper .cr-acts button.cr-rot{flex:0 0 52px;font-size:1.3rem;padding:8px 0}
 .label-btn{display:flex;align-items:center;justify-content:center;gap:8px;padding:14px;border:1.5px dashed var(--border-strong);border-radius:var(--r-sm,8px);color:var(--text);font-weight:600;cursor:pointer;background:var(--input,transparent)}
 .label-pick{display:flex;gap:14px;align-items:center}
 .label-thumb{width:84px;height:112px;object-fit:cover;border-radius:8px;border:1px solid var(--border);cursor:zoom-in}
@@ -2331,9 +2332,9 @@ function cropImage(src, maxSide = 1000, quality = 0.72){
     const img = new Image();
     img.onload = () => {
       let el = document.getElementById('cropper'); if(!el){ el = document.createElement('div'); el.id = 'cropper'; document.body.appendChild(el); }
-      el.innerHTML = `<div class="cr-bg"><div class="cr-top"><b>Beskær etiketten</b><span>Træk i rammen eller dens hjørner</span></div>
+      el.innerHTML = `<div class="cr-bg"><div class="cr-top"><b>Beskær etiketten</b><span>Træk i rammen eller dens hjørner · ↻ drejer billedet</span></div>
         <div class="cr-stage"><div class="cr-wrap"><img alt="" draggable="false"><div class="cr-box"><i data-c="nw"></i><i data-c="ne"></i><i data-c="sw"></i><i data-c="se"></i></div></div></div>
-        <div class="cr-acts"><button type="button" data-a="cancel">Annuller</button><button type="button" data-a="max">Størst mulig</button><button type="button" data-a="ok" class="primary">Brug udsnit</button></div></div>`;
+        <div class="cr-acts"><button type="button" data-a="cancel">Annuller</button><button type="button" data-a="rot" class="cr-rot" aria-label="Drej billedet">↻</button><button type="button" data-a="max">Størst mulig</button><button type="button" data-a="ok" class="primary">Brug udsnit</button></div></div>`;
       const wrap = el.querySelector('.cr-wrap'), box = el.querySelector('.cr-box'), pic = el.querySelector('img');
       pic.src = src;
       // the frame in fractions of the picture; its height follows its width: h = w * A
@@ -2372,6 +2373,11 @@ function cropImage(src, maxSide = 1000, quality = 0.72){
       el.querySelector('.cr-acts').addEventListener('click', e=>{ const a = e.target.dataset && e.target.dataset.a; if(!a) return;
         if(a === 'cancel'){ el.innerHTML = ''; resolve(null); }
         else if(a === 'max'){ r = maxBox(1); draw(); }
+        else if(a === 'rot'){ // turn a quarter clockwise and start over on the turned picture
+          const c = document.createElement('canvas'); c.width = img.naturalHeight; c.height = img.naturalWidth;
+          const g = c.getContext('2d'); g.translate(c.width, 0); g.rotate(Math.PI / 2); g.drawImage(img, 0, 0);
+          cropImage(c.toDataURL('image/jpeg', .92), maxSide, quality).then(resolve);
+        }
         else finish(); });
     };
     img.onerror = () => resolve(null);
