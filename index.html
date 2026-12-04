@@ -2270,7 +2270,8 @@ async function scanLabel(){
   }
   const filled = applyScan(j.scan);
   render();
-  showToast(filled.length ? 'Udfyldt: ' + filled.join(', ') + ' – tjek felterne' : 'Etiketten gav ingen nye oplysninger – felterne du selv har udfyldt, ændres ikke');
+  const guessed = j.scan.drue_paa_etiketten === false && filled.includes('drue') ? ' Druen står ikke på etiketten og er gættet ud fra appellationen.' : '';
+  showToast(filled.length ? 'Udfyldt: ' + filled.join(', ') + ' – tjek felterne.' + guessed : 'Etiketten gav ingen nye oplysninger – felterne du selv har udfyldt, ændres ikke', guessed ? 6000 : 3500);
 }
 // Fields are filled when empty, or when they still hold what an earlier scan of this wine put there
 // (a new photo of another bottle replaces the old scan) — so nothing the host typed is overwritten.
