@@ -473,6 +473,8 @@ body.psheet-open{overflow:hidden}
 .rate-fine{display:flex;gap:10px;justify-content:center;margin-top:10px}
 .rate-fine .btn{min-width:64px}
 .rate-others{margin-top:12px;font-size:.95rem;color:var(--text-dim)}
+.scan-btn{display:block;width:100%;margin-top:10px;font:700 15px var(--fb,inherit);padding:12px 14px;border-radius:var(--r-btn,10px);border:1.5px solid var(--text);background:var(--text);color:var(--bg);cursor:pointer}
+.scan-btn:disabled{opacity:.6}
 #cropper .cr-bg{position:fixed;inset:0;z-index:450;background:#111;display:flex;flex-direction:column;padding:calc(env(safe-area-inset-top,0px) + 12px) 14px calc(env(safe-area-inset-bottom,0px) + 14px);color:#fff;touch-action:none}
 #cropper .cr-top{display:flex;flex-direction:column;gap:2px;margin-bottom:10px;position:relative;z-index:2;background:#111}
 #cropper .cr-top span{font-size:.8rem;color:#bbb}
@@ -1617,6 +1619,7 @@ function missingEntryFields(){
   return missing;
 }
 function goToGuessing(){
+  if(PROEVE && ACTIVE && ACTIVE.proeveKey==='host'){ showToast('Prøvetilstand – vinen sendes ikke videre'); return; }
   if(!entryValid()){
     const missing = missingEntryFields();
     showToast(missing.length ? 'Udfyld først: ' + missing.join(', ') : 'Udfyld alle påkrævede felter først');
@@ -2227,6 +2230,67 @@ function dialKey(e){
 }
 const DIAL = { from:[226,232,239], to:[24,46,74], min:1, max:100, step:1, major:25, mid:5, start:75, label:v=>String(v), of:'af 100', aria:'Vurdering 1 til 100' };
 
+
+/* ---- reading the label: the photo goes to the sheet's script, which asks Claude to read it
+   (the API key lives only in the script). The answer fills the fields that are still empty. ---- */
+let SCAN_BUSY = false;
+const SCAN_ERRORS = {
+  no_api_key: 'Etiketscan er ikke sat op endnu (mangler nøglen i regnearkets script).',
+  bad_api_key: 'Nøglen til etiketscan virker ikke – tjek den i regnearkets script.',
+  no_credit: 'Etiketscan er sat på pause – kreditten er brugt op. Udfyld felterne selv, eller fyld op på console.anthropic.com.',
+  unknown_op: 'Regnearkets script skal opdateres, før etiketscan virker.',
+  refusal: 'Etiketten kunne ikke læses. Udfyld felterne selv.',
+  bad_answer: 'Etiketten kunne ikke læses. Prøv et skarpere billede, eller udfyld felterne selv.',
+};
+function scanButtonHtml(){
+  if(!ACTIVE || !LABELS.get(ACTIVE.id)) return '';
+  return `<button type="button" class="scan-btn" id="scan-btn" onclick="scanLabel()" ${SCAN_BUSY?'disabled':''}>${SCAN_BUSY ? 'Læser etiketten …' : '✨ Læs etiketten og udfyld felterne'}</button>`;
+}
+async function scanLabel(){
+  if(!ACTIVE || SCAN_BUSY) return;
+  const id = ACTIVE.id, img = LABELS.get(id); if(!img) return;
+  const cfg = loadBackendCfg();
+  if(!cfg){ showToast('Etiketscan kræver forbindelse til regnearket'); return; }
+  SCAN_BUSY = true; const b = document.getElementById('scan-btn'); if(b){ b.disabled = true; b.textContent = 'Læser etiketten …'; }
+  let j = null;
+  try{
+    const res = await fetch(cfg.url, { method:'POST', redirect:'follow', headers:{ 'Content-Type':'text/plain;charset=utf-8' },
+      body: JSON.stringify({ k:cfg.key, op:'scan', img }) });
+    j = await res.json();
+  }catch(e){ j = { ok:false, err:'network' }; }
+  SCAN_BUSY = false;
+  if(!ACTIVE || ACTIVE.id !== id) return;
+  const err = !j ? 'network' : !j.ok ? j.err : j.err;
+  if(err || !j.scan){
+    showToast(SCAN_ERRORS[err] || 'Etiketscan virker ikke lige nu – prøv igen om lidt'); render(); return;
+  }
+  const filled = applyScan(j.scan);
+  render();
+  showToast(filled.length ? 'Udfyldt: ' + filled.join(', ') + ' – tjek felterne' : 'Ingen nye felter at udfylde');
+}
+// Only empty fields are filled, so nothing the host typed is overwritten; names are matched to the app's lists.
+function applyScan(sc){
+  const t = ACTIVE.truth, filled = [];
+  const put = (id, label, v) => { v = String(v||'').trim(); if(!v || String(t[id]||'').trim()) return;
+    pickApply('truth', id, v); markDirty('truth.'+id, t[id]); filled.push(label); };
+  if(sc.navn && !String(ACTIVE.wineNote||'').trim()){ updNote(String(sc.navn).trim()); filled.push('navn'); }
+  if(sc.vintype && !ACTIVE.wineType && WINE_TYPES.includes(sc.vintype)){ ACTIVE.wineType = sc.vintype; markDirty('wineType', sc.vintype); filled.push('vintype'); }
+  const land = findIn(VINDATA.lande, sc.land || '') || sc.land;
+  put('land', 'land', land);
+  const reg = Object.values(VINDATA.regioner).flat().find(r=>vkey(r)===vkey(sc.region||'')) || sc.region;
+  put('region', 'region', reg);
+  const app = sc.appellation ? (Object.values(VINDATA.appellationer).flat().find(a=>vkey(dispLabel('appellation', a))===vkey(sc.appellation) || vkey(a)===vkey(sc.appellation)) || sc.appellation) : '';
+  put('appellation', 'appellation', app);
+  const grape = n => { const g = n && GRAPE_BY.get(vkey(n)); return g ? g[0] : n; };
+  put('drue1', 'drue', grape(sc.drue1));
+  put('drue2', 'yderligere drue', grape(sc.drue2));
+  put('type', 'type', sc.type ? (VINDATA.betegnelser.map(x=>x[0]).find(x=>vkey(x)===vkey(sc.type)) || sc.type) : '');
+  const y = String(sc.aargang||'').trim();
+  if((/^\d{4}$/.test(y) || y==='NV') && !String(t.aargang||'').trim()){ updTruth('aargang', y); filled.push('årgang'); }
+  queueSave();
+  return filled;
+}
+
 /* ================= ETIKETBILLEDE =================
    The host may photograph the label. It is made small on the phone (≈100 KB) and kept in its
    own document, labels/<wine id>, so the live sync of the round stays light. The guesser's
@@ -2317,7 +2381,7 @@ function labelEntryHtml(){
   const v = LABELS.get(ACTIVE.id);
   return `<div class="field" id="label-field">
     <div class="field-label"><span class="txt">Etiket <span style="color:var(--text-faint);font-weight:400;text-transform:none;">(valgfrit · vises først, når facit afsløres)</span></span></div>
-    ${v ? `<div class="label-pick"><img src="${v}" alt="Etiket" class="label-thumb" onclick="showLabelBig('${ACTIVE.id}')"><div class="label-acts"><button type="button" class="chip-pick" onclick="recropLabel()">Beskær</button><label class="chip-pick">Skift billede<input type="file" accept="image/*" hidden onchange="pickLabel(this)"></label><button type="button" class="chip-link" onclick="removeLabel()">Fjern</button></div></div>`
+    ${v ? `<div class="label-pick"><img src="${v}" alt="Etiket" class="label-thumb" onclick="showLabelBig('${ACTIVE.id}')"><div class="label-acts"><button type="button" class="chip-pick" onclick="recropLabel()">Beskær</button><label class="chip-pick">Skift billede<input type="file" accept="image/*" hidden onchange="pickLabel(this)"></label><button type="button" class="chip-link" onclick="removeLabel()">Fjern</button></div></div>${scanButtonHtml()}`
         : `<label class="label-btn">📷 Tag billede af etiketten<input type="file" accept="image/*" hidden onchange="pickLabel(this)"></label>`}
   </div>`;
 }
@@ -3803,6 +3867,13 @@ function startProeveSelv(){
   WAITING_TO_GUESS = false; VIEW = 'game'; RULES_OPEN = false;
   render(); window.scrollTo(0,0);
 }
+// "Indtast selv": the host's form with the label photo and scan, to try them without starting a real wine.
+function startProeveHost(){
+  proeveOffline();
+  if(!MY_IDENTITY) MY_IDENTITY = CONFIG.participants[0];
+  createRoundLocal(); PENDING_NEW_ROUND = null; ACTIVE.proeveKey = 'host';
+  render(); window.scrollTo(0,0);
+}
 function proeveFinish(){
   const me = MY_IDENTITY;
   ACTIVE.truth = Object.assign({}, myGuessObj());
@@ -3818,6 +3889,7 @@ function startProeve(k){
     MY_IDENTITY = CONFIG.participants.find(p=>n && p.toLowerCase()===n.toLowerCase()) || CONFIG.participants[0]; }
   if(k==null){ try{ k = (new URLSearchParams(location.search).get('proeve')||'').toLowerCase(); }catch(e){ k = ''; } }
   if(k==='selv') return startProeveSelv();
+  if(k==='etiket') return startProeveHost();
   const w = PROEVE_WINES.find(x=>x.k===k) || PROEVE_WINES[0];
   const other = CONFIG.participants.find(p=>p!==MY_IDENTITY) || 'Værten';
   ACTIVE = { id:'proeve-'+w.k+'-'+Date.now(), phase:'result', ownerName:other, guessers:[MY_IDENTITY], wineType:w.type,
@@ -3832,7 +3904,7 @@ function proeveBarHtml(){
     <div class="taste-seg" style="margin:8px 0 0">${WINE_TYPES.map(t=>`<button type="button" class="${ACTIVE.wineType===t?'on':''}" onclick="setWineType('${t}')">${t==='Bobler'?'Mousserende':esc(t)}</button>`).join('')}</div>
     <button type="button" class="taste-more" onclick="startProeve('pinot')">← Tilbage til eksempelvinene</button></div>`;
   return `<div class="proeve-bar"><b>Prøvetilstand</b> – intet bliver gemt. Prøv en anden vin:
-    <div class="taste-seg" style="margin:8px 0 0"><button type="button" class="${cur==='selv'?'on':''}" onclick="startProeveSelv()">✎ Gæt selv en vin</button>${PROEVE_WINES.map(w=>`<button type="button" class="${w.k===cur?'on':''}" onclick="startProeve('${w.k}')">${esc(w.lbl)}</button>`).join('')}</div></div>`;
+    <div class="taste-seg" style="margin:8px 0 0"><button type="button" class="${cur==='selv'?'on':''}" onclick="startProeveSelv()">✎ Gæt selv en vin</button><button type="button" class="${cur==='host'?'on':''}" onclick="startProeveHost()">📷 Indtast selv en vin</button>${PROEVE_WINES.map(w=>`<button type="button" class="${w.k===cur?'on':''}" onclick="startProeve('${w.k}')">${esc(w.lbl)}</button>`).join('')}</div></div>`;
 }
 function proeveSummary(){
   const t = tastingToSave(ACTIVE), lines = [];

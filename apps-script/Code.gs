@@ -147,6 +147,7 @@ function handle_(req) {
   switch (req.op) {
     case 'ping':   return {};
     case 'sync':   return sync_(req);
+    case 'scan':   return scanLabel_(req);
     case 'set':    return withLock_(function () { return writeDoc_(req.path, req.data, false); });
     case 'update': return withLock_(function () { return writeDoc_(req.path, req.data, true); });
     case 'delete': return withLock_(function () { return deleteDoc_(req.path); });
