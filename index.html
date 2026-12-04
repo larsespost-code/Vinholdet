@@ -475,6 +475,8 @@ body.psheet-open{overflow:hidden}
 .rate-others{margin-top:12px;font-size:.95rem;color:var(--text-dim)}
 .scan-btn{display:block;width:100%;margin-top:10px;font:700 15px var(--fb,inherit);padding:12px 14px;border-radius:var(--r-btn,10px);border:1.5px solid var(--text);background:var(--text);color:var(--bg);cursor:pointer}
 .scan-btn:disabled{opacity:.6}
+.scan-btn-2{background:transparent;color:var(--text)}
+.scan-note{font-size:.8rem;color:var(--text-dim);margin-top:6px;text-align:center}
 #cropper .cr-bg{position:fixed;inset:0;z-index:450;background:#111;display:flex;flex-direction:column;padding:calc(env(safe-area-inset-top,0px) + 12px) 14px calc(env(safe-area-inset-bottom,0px) + 14px);color:#fff;touch-action:none}
 #cropper .cr-top{display:flex;flex-direction:column;gap:2px;margin-bottom:10px;position:relative;z-index:2;background:#111}
 #cropper .cr-top span{font-size:.8rem;color:#bbb}
@@ -2233,7 +2235,8 @@ const DIAL = { from:[226,232,239], to:[24,46,74], min:1, max:100, step:1, major:
 
 /* ---- reading the label: the photo goes to the sheet's script, which asks Claude to read it
    (the API key lives only in the script). The answer fills the fields that are still empty. ---- */
-let SCAN_BUSY = false;
+let SCAN_BUSY = false, SEARCH_BUSY = false;
+let LAST_SCAN = { id:null, sc:null }; // the last answer for this wine — decides whether a web search is offered
 const SCAN_ERRORS = {
   no_api_key: 'Etiketscan er ikke sat op endnu (mangler nøglen i regnearkets script).',
   bad_api_key: 'Nøglen til etiketscan virker ikke – tjek den i regnearkets script.',
@@ -2245,7 +2248,40 @@ const SCAN_ERRORS = {
 const SCAN_ENABLED = false; // etiketscan er endnu ikke sat op i Vinholdets regneark
 function scanButtonHtml(){
   if(!SCAN_ENABLED || !ACTIVE || !LABELS.get(ACTIVE.id)) return '';
-  return `<button type="button" class="scan-btn" id="scan-btn" onclick="scanLabel()" ${SCAN_BUSY?'disabled':''}>${SCAN_BUSY ? 'Læser etiketten …' : '✨ Læs etiketten og udfyld felterne'}</button>`;
+  return `<button type="button" class="scan-btn" id="scan-btn" onclick="scanLabel()" ${SCAN_BUSY||SEARCH_BUSY?'disabled':''}>${SCAN_BUSY ? 'Læser etiketten …' : '✨ Læs etiketten og udfyld felterne'}</button>${searchButtonHtml()}`;
+}
+// Offered when the label left something open: the grape was only guessed, or no vintage or name could be read.
+function searchWanted(){
+  const sc = LAST_SCAN.id === ACTIVE.id && LAST_SCAN.sc; if(!sc || LAST_SCAN.searched) return false;
+  return sc.drue_paa_etiketten === false || !String(sc.aargang||'').trim() || !String(sc.navn||'').trim();
+}
+function searchButtonHtml(){
+  if(!SEARCH_BUSY && !searchWanted()) return '';
+  return `<button type="button" class="scan-btn scan-btn-2" id="search-btn" onclick="searchLabel()" ${SEARCH_BUSY||SCAN_BUSY?'disabled':''}>${SEARCH_BUSY ? 'Søger efter vinen … (op til et halvt minut)' : '🔎 Søg efter vinen på nettet'}</button>
+    ${SEARCH_BUSY ? '' : '<div class="scan-note">Etiketten siger ikke alt. Søgningen tager 15–40 sek. og koster lidt mere end en scanning.</div>'}`;
+}
+async function searchLabel(){
+  if(!ACTIVE || SEARCH_BUSY || SCAN_BUSY) return;
+  const id = ACTIVE.id, img = LABELS.get(id); if(!img) return;
+  const cfg = loadBackendCfg();
+  if(!cfg){ showToast('Søgning kræver forbindelse til regnearket'); return; }
+  SEARCH_BUSY = true; render();
+  let j = null;
+  try{
+    const res = await fetch(cfg.url, { method:'POST', redirect:'follow', headers:{ 'Content-Type':'text/plain;charset=utf-8' },
+      body: JSON.stringify({ k:cfg.key, op:'scan', img, search:true }) });
+    j = await res.json();
+  }catch(e){ j = { ok:false, err:'network' }; }
+  SEARCH_BUSY = false;
+  if(!ACTIVE || ACTIVE.id !== id){ return; }
+  if(j && j.ok && !j.searched && !j.err){ showToast('Regnearkets script skal opdateres, før søgning virker.', 6000); render(); return; }
+  const err = !j ? 'network' : j.err;
+  if(err || !j.scan){ showToast(SCAN_ERRORS[err] || ('Søgningen virker ikke lige nu – prøv igen om lidt (' + String(err||'ukendt').slice(0,160) + ')'), 7000); render(); return; }
+  LAST_SCAN = { id, sc: j.scan, searched: true };
+  const filled = applyScan(j.scan);
+  render();
+  let src = ''; try{ src = j.scan.kilde ? ' Kilde: ' + new URL(j.scan.kilde).hostname.replace(/^www\./,'') : ''; }catch(e){}
+  showToast((filled.length ? 'Søgningen udfyldte: ' + filled.join(', ') + ' – tjek felterne.' : 'Søgningen fandt ikke mere end etiketten.') + src, 7000);
 }
 async function scanLabel(){
   if(!ACTIVE || SCAN_BUSY) return;
@@ -2268,6 +2304,7 @@ async function scanLabel(){
   if(!['navn','land','region','appellation','drue1','aargang'].some(k=>String(j.scan[k]||'').trim())){
     showToast('Der kunne ikke læses noget på etiketten. Prøv et skarpt billede tæt på forsiden, uden genskin.', 6000); render(); return;
   }
+  LAST_SCAN = { id, sc: j.scan };
   const filled = applyScan(j.scan);
   render();
   const guessed = j.scan.drue_paa_etiketten === false && filled.includes('drue') ? ' Druen står ikke på etiketten og er gættet ud fra appellationen.' : '';
