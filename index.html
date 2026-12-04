@@ -747,10 +747,10 @@ function namesList(a){ a = (a||[]).filter(Boolean); return a.length<=1 ? (a[0]||
 function avgRating(r){ const v = Object.values((r&&r.ratings)||{}).map(Number).filter(x=>!isNaN(x)); return v.length ? v.reduce((a,b)=>a+b,0)/v.length : null; }
 function otherParticipants(exclude){ return CONFIG.participants.filter(p=>p!==exclude); }
 
-function showToast(msg){
+function showToast(msg, ms = 2400){
   const t = document.getElementById('toast');
   t.textContent = msg; t.classList.add('show');
-  clearTimeout(t._timer); t._timer = setTimeout(()=>t.classList.remove('show'), 2400);
+  clearTimeout(t._timer); t._timer = setTimeout(()=>t.classList.remove('show'), ms);
 }
 
 /* ================= IDENTITY =================
@@ -2262,7 +2262,7 @@ async function scanLabel(){
   if(!ACTIVE || ACTIVE.id !== id) return;
   const err = !j ? 'network' : !j.ok ? j.err : j.err;
   if(err || !j.scan){
-    showToast(SCAN_ERRORS[err] || 'Etiketscan virker ikke lige nu – prøv igen om lidt'); render(); return;
+    showToast(SCAN_ERRORS[err] || ('Etiketscan virker ikke lige nu – prøv igen om lidt (' + String(err||'ukendt').slice(0,160) + ')'), 7000); render(); return;
   }
   const filled = applyScan(j.scan);
   render();
